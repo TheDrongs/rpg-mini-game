@@ -1,0 +1,21 @@
+{
+  "name": "side-rpg-prototype",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node server/index.js",
+    "build": "vite build",
+    "start": "node server/index.js --production",
+    "preview": "node server/index.js --production"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "4.3.4",
+    "express": "4.22.2",
+    "vite": "6.0.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "zustand": "5.0.0"
+  },
+  "devDependencies": {}
+}
