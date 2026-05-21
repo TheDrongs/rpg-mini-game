@@ -1,4 +1,5 @@
 import express from 'express';
+import { createServer as createHttpServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { battleRoutes } from './routes/battleRoutes.js';
@@ -10,6 +11,7 @@ const port = Number(process.env.PORT ?? 5173);
 const host = process.env.HOST ?? '127.0.0.1';
 
 const app = express();
+const httpServer = createHttpServer(app);
 
 app.use(express.json());
 
@@ -30,6 +32,9 @@ if (isProduction) {
     root: rootDir,
     server: {
       middlewareMode: true,
+      hmr: {
+        server: httpServer,
+      },
       host,
     },
     appType: 'spa',
@@ -38,6 +43,15 @@ if (isProduction) {
   app.use(vite.middlewares);
 }
 
-app.listen(port, host, () => {
+httpServer.listen(port, host, () => {
   console.log(`Side RPG server running at http://${host}:${port}`);
+});
+
+httpServer.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`Port ${port} is already in use. Stop the existing dev server or set PORT to another value.`);
+    process.exit(1);
+  }
+
+  throw error;
 });

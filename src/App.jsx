@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useBattleStore } from './store/battleStore';
 
 const ATB_MAX = 100;
@@ -76,9 +76,13 @@ const Combatant = ({ unit, side, active, selectable, selected, animation, onSele
   return (
     <article
       className={`combatant combatant--${side} ${active ? 'is-active' : ''} ${selected ? 'is-selected' : ''} ${unit.hp <= 0 ? 'is-down' : ''}`}
+      data-animation={animation}
     >
       <button className="combatant__sprite-wrap" type="button" disabled={!selectable} onClick={onSelect}>
         <img className={`combatant__sprite combatant__sprite--${animation}`} src={sprite} alt="" />
+        {side === 'player' && unit.weaponOrb && animation !== 'attack' && (
+          <img className="combatant__weapon-orb" src={unit.weaponOrb} alt="" />
+        )}
         {damagePopups.map((popup) => (
           <DamageNumber key={popup.id} popup={popup} />
         ))}
@@ -101,9 +105,93 @@ const Combatant = ({ unit, side, active, selectable, selected, animation, onSele
   );
 };
 
-const TownScene = ({ onRestart }) => (
+const VictoryScene = ({ rewards, onContinue }) => (
+  <main className="game-shell game-shell--battle1">
+    <section className="victory-panel">
+      <div className="victory-panel__title">Victory</div>
+      <div className="victory-panel__rewards">
+        <span>EXP Gained</span>
+        <strong>{rewards.expGained}</strong>
+        <span>Gold Gained</span>
+        <strong>{rewards.goldGained}</strong>
+      </div>
+      <div className="victory-exp">
+        <div className="victory-exp__head">
+          <span>Lv. {rewards.afterLevel}</span>
+          <span>
+            {rewards.afterExp}/{rewards.expRequired} EXP
+          </span>
+        </div>
+        <div className="victory-exp__track">
+          <div className="victory-exp__before" style={{ width: `${rewards.beforePercent}%` }} />
+          <div className="victory-exp__after" style={{ width: `${rewards.afterPercent}%` }} />
+        </div>
+        {rewards.leveledUp && <strong className="victory-exp__level">Level Up!</strong>}
+      </div>
+      <button className="victory-panel__continue" type="button" onClick={onContinue}>
+        Continue
+      </button>
+    </section>
+  </main>
+);
+
+const CharacterScreen = ({ player, selected, onSelect }) => (
+  <section className="character-dock">
+    {selected === player.id && (
+      <div className="character-screen">
+        <div className="character-screen__title">
+          <span>{player.name}</span>
+          <button className="character-screen__close" type="button" onClick={() => onSelect('closed')} title="Close character screen">
+            X
+          </button>
+        </div>
+        <div className="character-screen__body">
+          <div className="character-screen__portrait">
+            <img className="character-screen__sprite" src={player.portrait} alt="" />
+          </div>
+          <div className="character-screen__info">
+            <span className="character-screen__job">Lv. {player.level} / {player.job}</span>
+            <div className="character-screen__stats">
+              <StatRow icon="/assets/icons/hpicon.png" label="HP" value={player.maxHp} />
+              <StatRow icon="/assets/icons/agiicon.png" label="AGI" value={player.baseStats.agl} />
+              <StatRow icon="/assets/icons/manaicon.png" label="Mana" value={player.maxMana} />
+              <StatRow icon="/assets/icons/dexicon.png" label="DEX" value={player.baseStats.dex} />
+              <StatRow icon="/assets/icons/stricon.png" label="STR" value={player.baseStats.str} />
+              <StatRow icon="/assets/icons/spiicon.png" label="SPI" value={player.baseStats.spi} />
+              <StatRow icon="/assets/icons/agiicon.png" label="AGI" value={player.baseStats.agl} />
+              <StatRow icon="/assets/icons/luckicon.png" label="LUK" value={player.baseStats.luck} />
+              <StatRow icon="/assets/icons/viticon.png" label="VIT" value={player.baseStats.vit} />
+            </div>
+          </div>
+        </div>
+      </div>
+    )}
+    <button className="character-party" type="button" onClick={() => onSelect(selected === 'closed' ? 'list' : 'closed')} title="Character menu">
+      <span className="character-party__icon" />
+    </button>
+    {selected === 'list' && (
+      <button className="character-party-list" type="button" onClick={() => onSelect(player.id)}>
+        <img src={player.portrait} alt="" />
+        <span>{player.name}</span>
+      </button>
+    )}
+  </section>
+);
+
+const StatRow = ({ icon, label, value }) => (
+  <div className="stat-row">
+    <img src={icon} alt="" />
+    <span>{label}</span>
+    <strong>{value}</strong>
+  </div>
+);
+
+const TownScene = ({ player, onPractice, onRestart }) => {
+  const [selectedCharacter, setSelectedCharacter] = useState('closed');
+
+  return (
   <main className="town-shell">
-    <button className="icon-button town-shell__restart" type="button" onClick={onRestart} title="Start battle again">
+    <button className="icon-button town-shell__restart" type="button" onClick={onRestart} title="Reset battle data">
       <img src="/assets/icons/restart.svg" alt="" />
     </button>
     <button className="town-hotspot town-hotspot--inn" type="button">
@@ -114,12 +202,14 @@ const TownScene = ({ onRestart }) => (
       <span>Shop</span>
       <small>Items</small>
     </button>
-    <button className="town-hotspot town-hotspot--training" type="button">
+    <button className="town-hotspot town-hotspot--training" type="button" onClick={onPractice}>
       <span>Training</span>
       <small>Practice</small>
     </button>
+    <CharacterScreen player={player} selected={selectedCharacter} onSelect={setSelectedCharacter} />
   </main>
-);
+  );
+};
 
 export default function App() {
   const {
@@ -132,6 +222,8 @@ export default function App() {
     cooldowns,
     battleLog,
     status,
+    scene,
+    victoryRewards,
     animationByUnit,
     damagePopups,
     projectile,
@@ -144,6 +236,9 @@ export default function App() {
     useAbility,
     enemyAction,
     resetBattle,
+    resetToTown,
+    startPractice,
+    continueToTown,
   } = useBattleStore();
 
   useEffect(() => {
@@ -151,7 +246,7 @@ export default function App() {
   }, [loadBattle]);
 
   useEffect(() => {
-    if (!ready) {
+    if (!ready || scene !== 'battle') {
       return undefined;
     }
 
@@ -160,10 +255,10 @@ export default function App() {
     }, 220);
 
     return () => window.clearInterval(timer);
-  }, [ready, tickAtb]);
+  }, [ready, scene, tickAtb]);
 
   useEffect(() => {
-    if (!ready || activeTurn?.type !== 'enemy') {
+    if (!ready || scene !== 'battle' || activeTurn?.type !== 'enemy') {
       return undefined;
     }
 
@@ -172,7 +267,7 @@ export default function App() {
     }, 620);
 
     return () => window.clearTimeout(timer);
-  }, [ready, activeTurn, enemyAction]);
+  }, [ready, scene, activeTurn, enemyAction]);
 
   if (loadError) {
     return (
@@ -194,8 +289,12 @@ export default function App() {
   const playerReady = activeTurn?.type === 'player';
   const outcome = status === 'won' ? 'Victory' : status === 'lost' ? 'Defeat' : playerReady ? 'Raka Ready' : activeTurn?.type === 'enemy' ? 'Enemy Action' : 'ATB Charging';
 
-  if (status === 'won') {
-    return <TownScene onRestart={resetBattle} />;
+  if (scene === 'victory' && victoryRewards) {
+    return <VictoryScene rewards={victoryRewards} onContinue={continueToTown} />;
+  }
+
+  if (scene === 'town') {
+    return <TownScene player={player} onPractice={startPractice} onRestart={resetToTown} />;
   }
 
   return (
@@ -214,7 +313,7 @@ export default function App() {
         <div className="arena">
           {projectile && (
             <img
-              className={`projectile projectile--${projectile.direction}`}
+              className={`projectile projectile--${projectile.direction} projectile--${projectile.kind ?? 'default'}`}
               src={projectile.sprite}
               alt=""
             />

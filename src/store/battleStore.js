@@ -100,6 +100,38 @@ const livingEnemies = (enemies) => enemies.filter((enemy) => enemy.hp > 0);
 
 const getAtbGain = (unit) => unit.atbGain ?? unit.speed ?? 10;
 
+const expRequiredForLevel = (level) => Math.floor(80 * level ** 1.65);
+
+const buildVictoryRewards = (player, enemies) => {
+  const expGained = enemies.reduce((total, enemy) => total + (enemy.expReward ?? 0), 0);
+  const goldGained = enemies.reduce((total, enemy) => total + (enemy.goldReward ?? 0), 0);
+  let level = player.level ?? 1;
+  let exp = player.exp ?? 0;
+  const beforeLevel = level;
+  const beforeExp = exp;
+  let required = expRequiredForLevel(level);
+  exp += expGained;
+
+  while (exp >= required) {
+    exp -= required;
+    level += 1;
+    required = expRequiredForLevel(level);
+  }
+
+  return {
+    expGained,
+    goldGained,
+    beforeLevel,
+    beforeExp,
+    afterLevel: level,
+    afterExp: exp,
+    expRequired: required,
+    leveledUp: level > beforeLevel,
+    beforePercent: Math.min(100, (beforeExp / expRequiredForLevel(beforeLevel)) * 100),
+    afterPercent: Math.min(100, (exp / required) * 100),
+  };
+};
+
 const initialState = () => ({
   abilities: [],
   battleConfig: null,
@@ -116,6 +148,8 @@ const initialState = () => ({
   },
   damagePopups: [],
   projectile: null,
+  scene: 'town',
+  victoryRewards: null,
   ready: false,
   loadError: null,
 });
@@ -139,6 +173,7 @@ export const useBattleStore = create((set, get) => ({
         battleConfig: clone(config),
         player: clone(config.player),
         enemies: clone(config.enemies),
+        scene: 'town',
         ready: true,
       });
     } catch (error) {
@@ -150,6 +185,10 @@ export const useBattleStore = create((set, get) => ({
   },
 
   resetBattle: () => {
+    get().startPractice();
+  },
+
+  resetToTown: () => {
     const state = get();
 
     if (!state.ready || !state.battleConfig) {
@@ -163,11 +202,33 @@ export const useBattleStore = create((set, get) => ({
       battleConfig: clone(state.battleConfig),
       player: clone(state.battleConfig.player),
       enemies: clone(state.battleConfig.enemies),
+      scene: 'town',
+      ready: true,
+    });
+  },
+
+  startPractice: () => {
+    const state = get();
+
+    if (!state.ready || !state.battleConfig) {
+      set(initialState());
+      return;
+    }
+
+    set({
+      ...initialState(),
+      abilities: clone(state.battleConfig.abilities),
+      battleConfig: clone(state.battleConfig),
+      player: clone(state.battleConfig.player),
+      enemies: clone(state.battleConfig.enemies),
+      scene: 'battle',
       ready: true,
     });
   },
 
   clearTarget: () => set({ selectedTarget: null }),
+
+  continueToTown: () => set({ scene: 'town' }),
 
   selectTarget: (target) => {
     const state = get();
@@ -262,22 +323,90 @@ export const useBattleStore = create((set, get) => ({
         };
       }
 
-      enemies[targetIndex] = nextEnemy;
-      animationByUnit[unitKey('enemy', enemy.id)] = result.hit ? 'hit' : 'idle';
-      entries.push(
+      const hitEntries = [
         result.hit
           ? `${enemy.name} takes ${result.damage}${result.critical ? ' critical' : ''} damage.`
           : `${player.name} misses ${enemy.name}.`,
-      );
-
+      ];
       const popup = makeDamagePopup({ type: 'enemy', id: enemy.id }, result);
-      setTimeout(() => {
-        set((current) => ({
-          damagePopups: current.damagePopups.filter((item) => item.id !== popup.id),
-        }));
-      }, 850);
+      const tickedPlayer = tickEffects(player);
+      const nextPlayer = tickedPlayer.unit;
+      const startEntries = [...entries, ...tickedPlayer.entries];
+      const projectile = player.weaponProjectile
+        ? {
+            id: `raka-sword-${Date.now()}`,
+            kind: 'raka-sword',
+            direction: 'player-to-enemy',
+            sprite: player.weaponProjectile,
+          }
+        : null;
+      const nextCooldowns = ability.cooldown > 0
+        ? { ...state.cooldowns, [ability.id]: ability.cooldown + 1 }
+        : state.cooldowns;
 
-      damagePopups = [...damagePopups, popup];
+      set({
+        player: nextPlayer,
+        activeTurn: { type: 'animation', id: 'player-attack' },
+        selectedTarget: null,
+        cooldowns: nextCooldowns,
+        battleLog: [...startEntries, ...state.battleLog].slice(0, 8),
+        animationByUnit,
+        projectile,
+      });
+
+      window.setTimeout(() => {
+        const current = get();
+        const nextEnemies = current.enemies.map((item) => (item.id === enemy.id ? nextEnemy : item));
+        const victory = nextEnemies.every((item) => item.hp <= 0);
+        const victoryRewards = victory && current.player ? buildVictoryRewards(current.player, current.enemies) : null;
+        const settledPlayer = victoryRewards && current.player
+          ? {
+              ...current.player,
+              level: victoryRewards.afterLevel,
+              exp: victoryRewards.afterExp,
+              gold: (current.player.gold ?? 0) + victoryRewards.goldGained,
+            }
+          : current.player;
+
+        set({
+          player: settledPlayer,
+          enemies: nextEnemies,
+          activeTurn: null,
+          status: victory ? 'won' : 'fighting',
+          scene: victory ? 'victory' : 'battle',
+          victoryRewards,
+          battleLog: [...hitEntries, ...current.battleLog].slice(0, 8),
+          animationByUnit: {
+            ...current.animationByUnit,
+            [unitKey('enemy', enemy.id)]: result.hit ? 'hit' : 'idle',
+          },
+          damagePopups: [...current.damagePopups, popup],
+          projectile: current.projectile?.id === projectile?.id ? null : current.projectile,
+        });
+
+        window.setTimeout(() => {
+          set((latest) => ({
+            damagePopups: latest.damagePopups.filter((item) => item.id !== popup.id),
+          }));
+        }, 850);
+
+        window.setTimeout(() => {
+          const latest = get();
+          set({
+            animationByUnit: Object.fromEntries(
+              Object.keys(latest.animationByUnit).map((key) => [key, 'idle']),
+            ),
+          });
+        }, 520);
+      }, 520);
+
+      window.setTimeout(() => {
+        set((current) => ({
+          projectile: current.projectile?.id === projectile?.id ? null : current.projectile,
+        }));
+      }, 700);
+
+      return;
     }
 
     if (ability.id === 'guard') {
@@ -303,13 +432,23 @@ export const useBattleStore = create((set, get) => ({
     entries.push(...tickedPlayer.entries);
 
     const victory = enemies.every((enemy) => enemy.hp <= 0);
+    const victoryRewards = victory ? buildVictoryRewards(player, state.enemies) : null;
 
     set({
-      player,
+      player: victoryRewards
+        ? {
+            ...player,
+            level: victoryRewards.afterLevel,
+            exp: victoryRewards.afterExp,
+            gold: (player.gold ?? 0) + victoryRewards.goldGained,
+          }
+        : player,
       enemies,
       activeTurn: null,
       selectedTarget: null,
       status: victory ? 'won' : 'fighting',
+      scene: victory ? 'victory' : 'battle',
+      victoryRewards,
       cooldowns: ability.cooldown > 0 ? { ...state.cooldowns, [ability.id]: ability.cooldown + 1 } : state.cooldowns,
       battleLog: [...entries, ...state.battleLog].slice(0, 8),
       animationByUnit,
